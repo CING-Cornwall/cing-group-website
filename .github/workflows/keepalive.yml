@@ -1,0 +1,428 @@
+name: Keep repository activity alive
+
+# WHY THIS EXISTS
+#
+# GitHub's documented rule, verbatim from
+# https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows :
+#
+#   "In a public repository, scheduled workflows are automatically disabled
+#    when no repository activity has occurred in 60 days."
+#
+# This repository is public. Its last push was 2026-10-14T07:04:34Z, so
+# the push-based 60-day mark was 2026-12-13T07:04:34Z and both scheduled
+# workflows (refresh-councillors.yml and hugo.yml) would be auto-disabled
+# unless something keeps it alive.
+#
+# WHAT HAPPENED ON 2026-12-15 (read this before the rest)
+#
+# The push-based mark PASSED, 42 hours before this was re-measured, and
+# both scheduled workflows were still `active` and still firing scheduled
+# runs past it:
+#
+#   hugo.yml                2026-12-13T22:35:11Z  success  (+15.5h past mark)
+#   refresh-councillors.yml 2026-12-15T00:39:39Z  failure  (+41.6h past mark)
+#
+# So the push-based model in this file was FALSIFIED ON THE TARGET REPO.
+# What reset the clock was an ENABLE, not a push: the only repo-level
+# event in the silent window was three `PUT .../enable` calls on
+# 2026-11-23T18:10:56-58Z - an accident, from a test harness that briefly
+# ran against production (card t_571b900b). Those calls are the
+# `updated_at` of all three workflow objects, to the second.
+#
+# CORRECTED 2026-12-21: THERE IS A CLIFF AGAIN, AND IT IS 32 DAYS OUT.
+#
+# The 2026-12-15 correction above said "the cliff passed, nothing is
+# racing it any more". That was true of the PUSH-BASED mark, and it was
+# wrong about the cliff in general, because the correction to the clock
+# model did not carry through to the deadline:
+#
+#   - If an ENABLE resets the clock - and on this repository it is the
+#     only thing that did - then the clock is anchored on the LAST
+#     ENABLE, not the last push. The last enable of a scheduled workflow
+#     here was 2026-11-23T18:10:57Z.
+#   - 60 days from that anchor is 2027-01-22T18:10:57Z, which is 32.15
+#     days after this correction was measured. The cliff is NOT behind
+#     us. It is ahead of us, and the workflows are alive on the strength
+#     of an ACCIDENT that has not been repeated since.
+#
+# Measured on 2026-12-21, against the live repository:
+#
+#   pushed_at                          2026-10-14T07:04:34Z
+#   last enable of a scheduled workflow 2026-11-23T18:10:57Z  <- ANCHOR
+#   60-day mark from that anchor        2027-01-22T18:10:57Z
+#   both workflows' state               active
+#   newest remote branch tip            2026-10-14T07:04:31Z
+#   PRs / issues / comments / releases  none newer than 2026-10-14
+#
+# Nothing has reset the clock since that enable. The weekly refresh
+# branch stopped being pushed on 2026-09-28 (the attendance gate raises
+# before the create-PR step), so the only clock resets since then have
+# been the three accidental enables.
+#
+# So this file is not optional housekeeping. It is the thing standing
+# between a 2027-01-22 auto-disable - SILENT, because a disabled
+# workflow does not fail, so no card arrives - and the schedules
+# continuing to run.
+#
+# The daily cadence is what makes that true. A workflow that has been
+# disabled for inactivity cannot run itself back into life: the disable
+# hits every scheduled workflow in the repo at once, INCLUDING this one.
+# Daily resets mean the clock never approaches 60 days of silence, so
+# that chicken-and-egg state is never reached.
+#
+# The estate's control repo, Roly67/silver-fiesta, rules out the
+# alternative: its scheduled workflow kept running weekly through 59.55
+# days of push-silence and was still auto-disabled at the first firing
+# past the mark (66.54 days). Its own scheduled runs, and other
+# workflows' runs in the same window, did not reset the clock.
+#
+# CONSEQUENCES FOR THIS FILE
+#
+# 1. The 2026-12-13 PUSH-BASED date is history, but there is a cliff
+#    again: 2027-01-22T18:10:57Z, anchored on the last enable. See the
+#    2026-12-21 correction at the top of this file. This file is what
+#    stands in front of that date, and merging it is a push to `main`,
+#    which resets the clock and dissolves the mark outright.
+# 2. The RE-ENABLE is no longer the less certain of the two mechanisms.
+#    On this repository it is the one observed to reset the clock. The
+#    push remains worth keeping - a push is what the estate has seen
+#    reset the clock in silver-fiesta and in CING's own 2026-07-18 ->
+#    2026-09-17 window - but the ordering argument below was written
+#    when the re-enable was a third-party claim and the push was the
+#    proven one. That ordering still protects against a `gh` hiccup, but
+#    the reasoning behind it has changed.
+# 3. The liveness check that watches for this has been corrected in the
+#    same estate on the same day: its cliff tripwire is now anchored on
+#    the latest of the last push and the last enable, because anchoring
+#    it on the push alone latched it permanently DOWN on a repo whose
+#    workflows were running. See PR #26.
+#
+# THE DEADLINE IS NOT A HARD DATE, AND THIS FILE IS THE PROOF
+#
+# It is tempting to read that as "the workflows die on 13 December". They
+# do not, and the difference matters, because this workflow's own MERGE is
+# what resets the clock:
+#
+#   - Merging this file into `main` IS a push to `main`. A push to main is
+#     repository activity. So the moment this PR is merged, the 60-day
+#     clock restarts from the merge, and the current mark ceases to
+#     exist. The deadline is not a date the fix has to beat; it is a date
+#     that a merge dissolves.
+#   - What the clock governs is narrower than "the workflows stop": it
+#     governs whether the SCHEDULES keep running. A workflow GitHub has
+#     switched to `disabled_inactivity` does not fail, so it produces no
+#     failure event, so no card arrives. The failure mode is silence.
+#   - So the risk is not "13 December is catastrophic". It is "the weekly
+#     card stops arriving and nobody notices that the signal has gone",
+#     which is the same shape as the 125 Idox failures nobody saw.
+#
+# Merging after the mark is therefore not a failure state - it is a
+# recovery: this workflow's push step resets the clock, and its re-enable
+# step restores any workflow GitHub already switched off. The merge must
+# simply happen while a human is still looking, which is why the schedule
+# below is daily and the re-enable step exists at all.
+#
+# The push that used to keep the clock alive was the refresh workflow's own
+# `create-pull-request` step, which pushed a weekly
+# data/refresh-councillors-<week> branch. The last one is W40, from the
+# 2026-09-28 run, which was the last time the refresh workflow succeeded.
+# The run that should have pushed W41 failed on 2026-10-05 for an unrelated
+# reason (a CPW 403), and from 2026-10-12 the attendance gate has raised
+# before that step, so no weekly branch has been pushed since. A disabled
+# workflow does not FAIL, so no failure event fires and no alert is raised -
+# the schedules simply stop.
+#
+# WHAT THE ESTATE'S OWN HISTORY NOW SHOWS (2026-11-30)
+#
+# Two facts that were previously "contested" are settled by a natural
+# experiment inside this estate, and they change this design:
+#
+# 1. THE 60-DAY RULE IS REAL, AND IT FIRES AT A SCHEDULED FIRING.
+#    Roly67/silver-fiesta is a public repo in this estate. Its last push
+#    was 2026-04-23T21:47:19Z. Its scheduled workflow
+#    (.github/workflows/security.yml, cron '0 9 * * 1') kept firing weekly
+#    - runs at 3.6d, 10.5d, 17.5d ... 52.6d, 59.6d, then 66.5d - and that
+#    LAST run is the one at which GitHub set the workflow's state to
+#    `disabled_inactivity` (workflow updated_at 2026-06-29T10:42:57Z, one
+#    second before the run's created_at 10:42:58Z). Its non-scheduled
+#    workflows (ci.yml, release.yml, dependabot) are still `active`.
+#    So: the disable is real, it applies to scheduled workflows, and it
+#    lands on the FIRST SCHEDULED FIRING after 60 days of silence - not at
+#    an exact instant.
+#
+# 2. A PUSH TO A NON-MAIN BRANCH RESETS THE CLOCK.
+#    In silver-fiesta the repo's `main` tip was committed 2026-01-21, but
+#    the repo's pushed_at was 2026-04-23T21:47:19Z - the tip of a
+#    DEPENDABOT BRANCH, one second after a main-branch push in the same
+#    second. The auto-disable came 66.54 days after 2026-04-23, i.e. it
+#    was counting from the BRANCH push, not from main's last commit
+#    (which would have been ~175 days earlier). A branch push therefore
+#    resets the inactivity clock.
+#
+#    THAT INFERENCE IS NOW CONFIRMED ON THIS REPOSITORY'S OWN HISTORY,
+#    which is a stronger control than an observation elsewhere (added
+#    2026-12-07). `main` here went 60.73 days without a commit, from
+#    2026-07-18T14:00:53Z (78485d2) to 2026-09-17T07:30:02Z (e997a4b).
+#    The only pushes inside that window were to NON-MAIN branches: five
+#    weekly data/refresh-councillors-* branches and one dependabot branch.
+#      2026-07-20  data/refresh-councillors-2026-W30
+#      2026-07-27  data/refresh-councillors-2026-W31
+#      2026-08-03  data/refresh-councillors-2026-W32
+#      2026-08-10  data/refresh-councillors-2026-W33
+#      2026-08-17  data/refresh-councillors-2026-W34
+#      2026-08-24  dependabot/pip/scripts/reportlab-5.0.1
+#    The deploy workflow's scheduled runs kept firing throughout that
+#    window, INCLUDING this one:
+#      2026-09-16T19:50:14Z  run 605  success  <- 60.28 days after the
+#                                                          last commit to main
+#    A scheduled workflow fired 60.28 days after the last commit to `main`
+#    and was NOT auto-disabled, because a branch push had landed 23.55
+#    days earlier. If GitHub counted only main commits, that firing would
+#    have been the one that tripped the rule. It did not, and the workflow
+#    was still `active` afterwards.
+#
+#    Corollary, also from silver-fiesta: a scheduled workflow's OWN RUNS do
+#    NOT keep it alive. Its security.yml ran 22 times and was still
+#    auto-disabled. Activity means a PUSH, not a run.
+#
+#    This is why the push below is the primary mechanism and the re-enable
+#    is the recovery path, and why the two are ordered the way they are.
+#
+# ORDERING: PUSH FIRST, RE-ENABLE SECOND
+#
+# The push is a proven clock-reset - the estate has seen it reset the
+# clock in silver-fiesta and in CING's own 2026-07-18 -> 2026-09-17
+# window. The re-enable endpoint's effect on the inactivity timer was
+# third-party-reported rather than documented, so it was the less certain
+# of the two, and running the certain mechanism first meant a failure in
+# the uncertain one could not cost us the clock: the re-enable step is
+# `continue-on-error`, so if `gh` misbehaves the job still succeeds and
+# the clock is still reset. With the reverse order, a single `gh api`
+# hiccup would abort the job before the push and the repo would still be
+# heading for the cliff a week later.
+#
+# CORRECTED 2026-12-15: the re-enable is no longer merely third-party
+# reported. On THIS repository it is the mechanism observed to reset the
+# clock - the workflows survived the 2026-12-13 mark, and the only
+# repo-level event in the silent window was the trio of accidental
+# `PUT .../enable` calls on 2026-11-23T18:10:56-58Z. The ordering is
+# unchanged and still correct, because it costs nothing and still guards
+# against a `gh` hiccup; but the certainty behind it has flipped, and the
+# re-enable is now the step that has actually been seen to work here.
+#
+# WHY THIS PUSH USES git PLUMBING INSTEAD OF `git checkout --orphan`
+#
+# The obvious implementation is wrong and fails from the SECOND run:
+#
+#     git checkout --orphan keepalive
+#     git commit --allow-empty -m "chore: keepalive"
+#     git push origin HEAD:keepalive
+#
+# Each run starts from a fresh checkout, so `--orphan` produces a commit
+# with no common ancestor with the remote branch's existing tip, and the
+# push is rejected:
+#
+#     ! [rejected]  HEAD -> keepalive (non-fast-forward)
+#
+# That was reproduced locally, three times, from three fresh checkouts.
+# This workflow instead builds the commit with `git commit-tree`, parenting
+# it on the remote branch's current tip when one exists, so every run is a
+# real fast-forward. Verified the same way, four runs from four fresh
+# shallow checkouts against a local bare repository.
+#
+# SCOPE AND SAFETY
+#
+#   - Never touches `main`, never opens a pull request, never changes site
+#     content, never merges anything.
+#   - The keepalive commit's tree is genuinely empty (git hash-object of
+#     /dev/null), so the branch carries no site files.
+#   - `hugo.yml` triggers on `push: branches: [main]` and
+#     `refresh-councillors.yml` has no `push` trigger at all, so a push to
+#     `keepalive` triggers NEITHER workflow.
+#   - It does NOT weaken `ATTENDANCE_REFRESH_PAUSED` and does NOT change
+#     the refresh workflow. The attendance gate stays exactly as it is.
+#   - `permissions:` below is deliberately narrow: `actions: write` for the
+#     re-enable call and `contents: write` for the push. It uses this
+#     workflow's own GITHUB_TOKEN - no PAT, no new secret to manage.
+#
+# WHY THE SCHEDULE IS DAILY
+#
+# The clock runs out on the FIRST SCHEDULED FIRING after 60 days of
+# silence. Once the clock has run out, EVERY scheduled workflow in the
+# repo is disabled, INCLUDING THIS ONE, so nothing scheduled can rescue
+# it: a keep-alive that relies on a scheduled run to execute its recovery
+# step cannot recover from the state it exists to prevent.
+#
+# That makes the FIRST run the critical one, and it makes the gap between
+# runs the thing to minimise. A twice-a-month schedule (the previous
+# proposal, cron '17 4 1,15 * *') left exactly one slot before the cliff -
+# 2026-12-01 - and the next one, 2026-12-15, two days AFTER it. A merge
+# on 2026-12-02 would therefore have had no scheduled slot before the
+# cliff, and the keep-alive would have been disabled along with everything
+# else.
+#
+# A daily schedule removes that failure mode: whatever day this is merged,
+# there is a slot within 24 hours, and thereafter the clock is reset every
+# day and never approaches 60 days of silence at all.
+#
+# (The concrete 2026-12-13 firing this reasoning was written against never
+# happened - see the 2026-12-15 correction at the top of this file. The
+# daily cadence is unchanged and still the right answer; it simply has a
+# DIFFERENT cliff to beat: 2027-01-22, anchored on the last enable. See
+# the 2026-12-21 correction. Its job is to make the question moot - and
+# now that is the only thing standing between the schedules and a silent
+# auto-disable.)
+#
+# WHY THE SLOT IS AT 04:23 AND NOT ON THE HOUR
+#
+# GitHub documents that "The `schedule` event can be delayed during
+# periods of high loads of GitHub Actions workflow runs", and this repo's
+# own schedules drift by +6.25h to +12.55h (measured across the nine
+# refresh firings from 2026-10-12 to 2026-12-07, and growing). 04:23 is
+# off the top of the hour for the same reason the other two workflows are
+# on odd minutes: it does not queue behind the hourly load.
+#
+# WHY A MERGE ON 12 DECEMBER IS STILL SAFE (added 2026-12-07)
+#
+# The drift above is why the earlier "a slot exists before the cliff"
+# property was checked against the NOMINAL cron time rather than the time
+# the slot actually fires. Applied to the observed drift envelope, a merge
+# on 12 December has a nominal slot of 13 December 04:23Z, which at the
+# p99 drift would fire at 13 December 11:01Z and at the worst observed
+# drift at 18:19Z - i.e. AFTER the 60-day mark. On the old reading that
+# made a 12 December merge a race.
+#
+# It is not a race, because of the property set out at the top of this
+# file: merging this file into `main` IS a push to `main`, so the merge
+# itself resets the clock and the 13 December mark stops existing. The
+# slot that matters is not the first one - it is every one after it, and
+# those are a day apart forever. A 12 December merge is therefore safe,
+# and so is a merge on 13 December itself, because the workflows it
+# restores are restored by this workflow's own re-enable step.
+#
+# (Retained as the drift argument, which still stands and still governs
+# the 04:23 slot. The date it was written about has passed and the cliff
+# it defended against never came - see the 2026-12-15 correction at the
+# top of this file. The argument now matters for a different reason: it is
+# what fixes the slot's position, and a slot that fires on the hour
+# queues behind the hourly load. The cliff it defended against has since
+# been re-anchored to 2027-01-22 - see the 2026-12-21 correction.)
+#
+# See docs/attendance-refresh.md for the attendance recovery contract, which
+# this workflow does not alter.
+
+on:
+  schedule:
+    # Daily, off the top of the hour, deliberately NOT on an hour the other
+    # two workflows fire (07/09/12/17 UTC and Mon 06:00 UTC).
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Only the tip is needed; the keepalive commit is built with
+          # plumbing and does not use the working tree.
+          fetch-depth: 1
+
+      - name: Push a dated empty commit to the keepalive branch
+        env:
+          # GITHUB_TOKEN is scoped to this repository and this workflow run.
+          # It is sufficient because the target branch is in this same
+          # repository. No PAT is needed or wanted here.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # An empty tree: the keepalive commit carries no site files.
+          EMPTY_TREE=$(git hash-object -t tree -w /dev/null)
+
+          # Parent the new commit on the remote branch's existing tip so the
+          # push is a fast-forward. On the first run there is no such tip and
+          # the commit is a root commit, which is also a valid first push.
+          if git ls-remote --exit-code --heads origin keepalive >/dev/null 2>&1; then
+            git fetch --quiet --depth=1 origin keepalive
+            BASE=$(git rev-parse FETCH_HEAD)
+          else
+            BASE=""
+          fi
+
+          if [ -n "$BASE" ]; then
+            NEW=$(git commit-tree "$EMPTY_TREE" -p "$BASE" \
+              -m "chore: keepalive $(date -u +%Y-%m-%d)")
+          else
+            NEW=$(git commit-tree "$EMPTY_TREE" \
+              -m "chore: keepalive $(date -u +%Y-%m-%d)")
+          fi
+
+          git push origin "$NEW:refs/heads/keepalive"
+
+          # Postconditions, checked in the log so a silent failure is visible
+          # in the run itself rather than only in GitHub's branch list.
+          TIP=$(git ls-remote --exit-code --heads origin keepalive | cut -f1)
+          echo "keepalive branch tip on remote: $TIP"
+          echo "new commit pushed:               $NEW"
+          if [ "$TIP" != "$NEW" ]; then
+            echo "ERROR: remote keepalive tip is not the commit just pushed" >&2
+            exit 1
+          fi
+          echo "files at keepalive tip (must be none):"
+          git ls-tree -r --name-only "$NEW"
+          if [ -n "$(git ls-tree -r --name-only "$NEW")" ]; then
+            echo "ERROR: keepalive commit is not empty" >&2
+            exit 1
+          fi
+
+      - name: Re-enable any workflow disabled for inactivity
+        # NOT fatal, and deliberately so: this is the less certain of the
+        # two mechanisms (the push above is the one the estate has actually
+        # observed resetting the clock). If `gh` misbehaves, the clock has
+        # already been reset and the repo stays alive; the job still
+        # succeeds and the next run tries again.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows" --paginate \
+            --jq '.workflows[] | [.id, .state, .path] | @tsv' |
+          while IFS=$'\t' read -r workflow_id workflow_state workflow_path; do
+            echo "Found ${workflow_path} state: ${workflow_state}"
+            case "${workflow_state}" in
+              active|disabled_inactivity)
+                gh api --method PUT \
+                  "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_id}/enable"
+                echo "Enabled: ${workflow_path}"
+                ;;
+              disabled_manually)
+                echo "Skipping ${workflow_path}: disabled deliberately by a human"
+                ;;
+              *)
+                echo "Skipping ${workflow_path}: state ${workflow_state}"
+                ;;
+            esac
+          done
+
+      - name: Report the repository's activity timestamp
+        # The single best observable of whether the clock was reset: the
+        # repository's `pushed_at` advances on ANY push, main or branch.
+        # If this run did its job, pushed_at moves to this run's timestamp.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "repo pushed_at now: $(gh api repos/${GITHUB_REPOSITORY} --jq .pushed_at)"
+          echo "keepalive branch tip: $(git ls-remote --heads origin keepalive | cut -f1)"
