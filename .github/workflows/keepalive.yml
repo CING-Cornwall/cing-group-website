@@ -23,46 +23,64 @@ name: Keep repository activity alive
 #   refresh-councillors.yml 2026-12-15T00:39:39Z  failure  (+41.6h past mark)
 #
 # So the push-based model in this file was FALSIFIED ON THE TARGET REPO.
-# What reset the clock was an ENABLE, not a push: the only repo-level
-# event in the silent window was three `PUT .../enable` calls on
-# 2026-11-23T18:10:56-58Z - an accident, from a test harness that briefly
-# ran against production (card t_571b900b). Those calls are the
-# `updated_at` of all three workflow objects, to the second.
+# So the push-based model in this file was FALSIFIED ON THE TARGET REPO.
+# What reset the clock in that window was not a push but three
+# `PUT .../enable` calls on 2026-11-23T18:10:56-58Z - an accident, from a
+# test harness that briefly ran against production (card t_571b900b). Those
+# calls are the `updated_at` of all three workflow objects, to the second.
 #
-# CORRECTED 2026-12-21: THERE IS A CLIFF AGAIN, AND IT IS 32 DAYS OUT.
+# CORRECTED AGAIN 2026-12-22: "an enable, not a push" was itself wrong, and
+# this file is the proof. Opening the PR that carries THIS file pushed the
+# branch `feat/cing-keepalive` at 2026-12-21T14:58:04Z, and that push reset
+# the clock exactly as an enable does - repo.pushed_at moved from
+# 2026-10-14T07:04:34Z to 2026-12-21T14:58:10Z. The mechanism documented
+# further down this file (a push to a NON-MAIN branch resets the clock) was
+# already known when the sentence above was written; it was simply not
+# applied to the possibility that the estate itself would push.
+# THE ANCHOR RULE (corrected 2026-12-22; supersedes the 2026-12-21 and
+# 2026-12-15 blocks below, which quoted dates rather than a rule)
 #
-# The 2026-12-15 correction above said "the cliff passed, nothing is
-# racing it any more". That was true of the PUSH-BASED mark, and it was
-# wrong about the cliff in general, because the correction to the clock
-# model did not carry through to the deadline:
+# A clock reset is EITHER a push to any branch OR an enable of a scheduled
+# workflow. Both have been observed on this repository. So the anchor is the
+# LATER of the two, and the mark is that anchor plus 60 days:
 #
-#   - If an ENABLE resets the clock - and on this repository it is the
-#     only thing that did - then the clock is anchored on the LAST
-#     ENABLE, not the last push. The last enable of a scheduled workflow
-#     here was 2026-11-23T18:10:57Z.
-#   - 60 days from that anchor is 2027-01-22T18:10:57Z, which is 32.15
-#     days after this correction was measured. The cliff is NOT behind
-#     us. It is ahead of us, and the workflows are alive on the strength
-#     of an ACCIDENT that has not been repeated since.
+#   anchor = max( repo.pushed_at ,
+#                 each scheduled workflow's updated_at )
+#   mark   = anchor + 60d
 #
-# Measured on 2026-12-21, against the live repository:
+# Read the anchor, do not trust a date. Every push to any branch - a human
+# merge, a dependabot bump, this workflow's own daily push, or the push
+# that carries THIS file - moves it. A hard-coded date in this header was
+# falsified within hours of being written: the 2026-12-21 version said
+# "2027-01-22, 32 days out", and the push that opened this PR moved the
+# mark to 2027-02-19, 59 days out. The date was never the point; the rule
+# is.
 #
-#   pushed_at                          2026-10-14T07:04:34Z
-#   last enable of a scheduled workflow 2026-11-23T18:10:57Z  <- ANCHOR
-#   60-day mark from that anchor        2027-01-22T18:10:57Z
-#   both workflows' state               active
-#   newest remote branch tip            2026-10-14T07:04:31Z
-#   PRs / issues / comments / releases  none newer than 2026-10-14
+# Measured on 2026-12-22, against the live repository:
 #
-# Nothing has reset the clock since that enable. The weekly refresh
-# branch stopped being pushed on 2026-09-28 (the attendance gate raises
-# before the create-PR step), so the only clock resets since then have
-# been the three accidental enables.
+#   pushed_at (last push)                   2026-12-21T14:58:10Z
+#   last enable of a scheduled workflow      2026-11-23T18:10:57Z
+#   anchor (the later of the two)            2026-12-21T14:58:10Z
+#   60-day mark from that anchor             2027-02-19T14:58:10Z
+#   both workflows' state                    active
+#   newest remote branch tip                 2026-12-21T14:58:04Z
+#
+# ...and that snapshot is 59 days out as measured. Re-derive it before
+# relying on it. The estate's liveness check does exactly this on every run
+# (see PR #26): it takes the later of the push and the enable, and it also
+# checks the authoritative signal - a workflow whose `state` is no longer
+# `active` - which does not depend on the date arithmetic at all.
+#
+# The 2026-12-15 correction said "the cliff passed, nothing is racing it any
+# more"; the 2026-12-21 correction said "there is a cliff again, 32 days
+# out". Both were the same mistake in opposite directions: each one
+# corrected the MODEL and left a DATE in place that the next push
+# invalidated. The cliff is not a date to be raced. It is a state to be
+# prevented, and the prevention is this file.
 #
 # So this file is not optional housekeeping. It is the thing standing
-# between a 2027-01-22 auto-disable - SILENT, because a disabled
-# workflow does not fail, so no card arrives - and the schedules
-# continuing to run.
+# between a silent auto-disable - SILENT, because a disabled workflow does
+# not fail, so no card arrives - and the schedules continuing to run.
 #
 # The daily cadence is what makes that true. A workflow that has been
 # disabled for inactivity cannot run itself back into life: the disable
@@ -75,14 +93,14 @@ name: Keep repository activity alive
 # days of push-silence and was still auto-disabled at the first firing
 # past the mark (66.54 days). Its own scheduled runs, and other
 # workflows' runs in the same window, did not reset the clock.
-#
 # CONSEQUENCES FOR THIS FILE
 #
-# 1. The 2026-12-13 PUSH-BASED date is history, but there is a cliff
-#    again: 2027-01-22T18:10:57Z, anchored on the last enable. See the
-#    2026-12-21 correction at the top of this file. This file is what
-#    stands in front of that date, and merging it is a push to `main`,
-#    which resets the clock and dissolves the mark outright.
+# 1. The 2026-12-13 PUSH-BASED date is history. There is a cliff again, and
+#    its date is whatever the anchor rule above says it is on the day you
+#    ask - measure it, do not read it off this file. What is NOT in doubt:
+#    this file is what stands in front of it, and merging it is a push to
+#    `main`, which resets the clock and dissolves the mark outright. See
+#    the anchor rule at the top of this file.
 # 2. The RE-ENABLE is no longer the less certain of the two mechanisms.
 #    On this repository it is the one observed to reset the clock. The
 #    push remains worth keeping - a push is what the estate has seen
@@ -268,7 +286,13 @@ name: Keep repository activity alive
 # (The concrete 2026-12-13 firing this reasoning was written against never
 # happened - see the 2026-12-15 correction at the top of this file. The
 # daily cadence is unchanged and still the right answer; it simply has a
-# DIFFERENT cliff to beat: 2027-01-22, anchored on the last enable. See
+# (The concrete 2026-12-13 firing this reasoning was written against never
+# happened - see the 2026-12-15 correction at the top of this file. The
+# daily cadence is unchanged and still the right answer; it simply has a
+# DIFFERENT cliff to beat, whose date moves with every push - see the
+# anchor rule at the top of this file. Its job is to make the question moot
+# - and now that is the only thing standing between the schedules and a
+# silent auto-disable.)
 # the 2026-12-21 correction. Its job is to make the question moot - and
 # now that is the only thing standing between the schedules and a silent
 # auto-disable.)
@@ -306,7 +330,15 @@ name: Keep repository activity alive
 # top of this file. The argument now matters for a different reason: it is
 # what fixes the slot's position, and a slot that fires on the hour
 # queues behind the hourly load. The cliff it defended against has since
-# been re-anchored to 2027-01-22 - see the 2026-12-21 correction.)
+# (Retained as the drift argument, which still stands and still governs
+# the 04:23 slot. The date it was written about has passed and the cliff
+# it defended against never came - see the 2026-12-15 correction at the
+# top of this file. The argument now matters for a different reason: it is
+# what fixes the slot's position, and a slot that fires on the hour
+# queues behind the hourly load. The cliff it defended against has since
+# been re-anchored - to 2027-01-22 on 2026-12-21 and to 2027-02-19 on
+# 2026-12-22, each time by a push. See the anchor rule at the top of this
+# file: read the anchor, do not trust a date.)
 #
 # See docs/attendance-refresh.md for the attendance recovery contract, which
 # this workflow does not alter.
